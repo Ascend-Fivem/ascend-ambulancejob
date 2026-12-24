@@ -6,6 +6,7 @@ description 'Player health, death, and wounding system with ems job'
 version '1.0.0'
 
 shared_scripts {
+	'@ascend-base/bridge/qb/names.lua', -- keep first
 	'@ascend-base/shared/locale.lua',
 	'locales/en.lua',
 	'locales/*.lua',
@@ -35,3 +36,5 @@ server_scripts {
 	'@oxmysql/lib/MySQL.lua',
 	'server/main.lua'
 }
+
+provide 'qb-ambulancejob'
