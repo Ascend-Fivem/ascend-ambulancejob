@@ -1,0 +1,68 @@
+/* All sizes are in vh, hundredths of the height of the screen: the same look on every screen. */
+:root {
+    --accent: rgb(220 20 60);
+}
+
+html,
+body {
+    margin: 0;
+    overflow: hidden;
+    background: transparent;
+    pointer-events: none;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+#down {
+    position: absolute;
+    bottom: 12vh;
+    left: 50%;
+    padding: 1.6vh 2.8vh;
+    background: rgb(23 23 23 / 85%);
+    border-bottom: 0.3vh solid var(--accent);
+    border-radius: 0.6vh;
+    color: #fff;
+    font-family: "Segoe UI", Roboto, Arial, sans-serif;
+    text-align: center;
+    transform: translateX(-50%);
+}
+
+#title {
+    font-size: 2vh;
+    font-weight: 600;
+    letter-spacing: 0.05vh;
+    white-space: nowrap;
+}
+
+#help {
+    margin-top: 0.8vh;
+    color: rgb(255 255 255 / 75%);
+    font-size: 1.5vh;
+}
+
+#help:empty {
+    display: none;
+}
+
+.red {
+    color: var(--accent);
+    font-weight: 700;
+}
+
+#hold {
+    height: 0.5vh;
+    margin-top: 1.2vh;
+    overflow: hidden;
+    background: rgb(255 255 255 / 15%);
+    border-radius: 0.3vh;
+}
+
+#hold span {
+    display: block;
+    width: 0;
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.1s linear;
+}

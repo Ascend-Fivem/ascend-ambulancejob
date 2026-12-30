@@ -1,231 +1,129 @@
-local deadAnimDict = 'dead'
-local deadAnim = 'dead_a'
-local hold = 5
-deathTime = 0
+-- The screen of a player who is down. The server decides everything else: see server/dead.lua.
+local HELP_KEY = 47 -- G
+local RESPAWN_KEY = 38 -- E
 
--- Functions
+---@type { stage: 'laststand' | 'dead', endsAt: number, hasCalled?: boolean }?
+local down
 
-local function loadAnimDict(dict)
-    while (not HasAnimDictLoaded(dict)) do
-        RequestAnimDict(dict)
-        Wait(5)
+---@param stage string
+---@param seconds number how long the last stand still lasts
+local function readTime(stage, seconds)
+    down = down or {}
+    down.stage = stage
+    down.endsAt = GetGameTimer() + seconds * 1000
+end
+
+-- The text -----------------------------------------------------------------------------------------
+
+local shown
+
+---@param title? string nil hides the screen
+---@param help? string
+---@param progress? number from 0 to 1, how long the key was held
+local function show(title, help, progress)
+    local key = ('%s|%s|%s'):format(title, help, progress)
+    if key == shown then return end
+
+    shown = key
+    SendNUIMessage({ action = 'down', title = title, help = help, progress = progress or 0 })
+end
+
+local function showLastStand()
+    local left = math.max(0, math.ceil((down.endsAt - GetGameTimer()) / 1000))
+    local canBeHelped = left <= Config.MinimumRevive
+    local title = Lang:t(canBeHelped and 'info.bleed_out_help' or 'info.bleed_out', { time = left })
+
+    show(title, Lang:t(down.hasCalled and 'info.help_requested' or 'info.request_help'))
+
+    if down.hasCalled or IsNuiFocused() or not IsControlJustPressed(0, HELP_KEY) then return end
+
+    down.hasCalled = true
+    TriggerServerEvent('hospital:server:CallForHelp')
+end
+
+local holdStart
+local askedAt
+
+local function showDead()
+    local isHolding = IsControlPressed(0, RESPAWN_KEY) and not IsNuiFocused()
+    local hold = Config.HoldToRespawn * 1000
+
+    -- Their game can take a few seconds to get them up.
+    if askedAt and GetGameTimer() - askedAt < 5000 then return end
+
+    holdStart = isHolding and (holdStart or GetGameTimer()) or nil
+
+    local held = holdStart and GetGameTimer() - holdStart or 0
+    local left = math.ceil((hold - held) / 1000)
+
+    show(Lang:t('info.respawn_revive', { holdtime = math.max(left, 0), cost = Config.BillCost }), nil, math.min(1, held // 100 * 100 / hold))
+
+    if held < hold then return end
+
+    holdStart, askedAt = nil, GetGameTimer()
+    TriggerServerEvent('hospital:server:RespawnAtHospital')
+end
+
+-- Down ---------------------------------------------------------------------------------------------
+
+local function run()
+    while down do
+        if down.stage == 'laststand' then
+            showLastStand()
+        else
+            showDead()
+        end
+
+        Wait(0)
     end
 end
 
-function OnDeath()
-    if not isDead then
-        isDead = true
-        TriggerServerEvent('hospital:server:SetDeathStatus', true)
-        TriggerServerEvent('InteractSound_SV:PlayOnSource', 'demo', 0.1)
-        local player = PlayerPedId()
+RegisterNetEvent('hospital:client:Down', function(stage, seconds)
+    local isNew = down == nil
 
-        while GetEntitySpeed(player) > 0.5 or IsPedRagdoll(player) do
-            Wait(10)
-        end
+    readTime(stage, seconds)
+    if not isNew then return end
 
-        if isDead then
-            local pos = GetEntityCoords(player)
-            local heading = GetEntityHeading(player)
+    Ems.isDown = true
+    holdStart, askedAt = nil, nil
+    Ems.Bed.release()
+    if lib.progressActive() then lib.cancelProgress() end
+    lib.hideContext()
 
-            local ped = PlayerPedId()
-            if IsPedInAnyVehicle(ped) then
-                local veh = GetVehiclePedIsIn(ped)
-                local vehseats = GetVehicleModelNumberOfSeats(GetHashKey(GetEntityModel(veh)))
-                for i = -1, vehseats do
-                    local occupant = GetPedInVehicleSeat(veh, i)
-                    if occupant == ped then
-                        NetworkResurrectLocalPlayer(pos.x, pos.y, pos.z + 0.5, heading, true, false)
-                        SetPedIntoVehicle(ped, veh, i)
-                    end
-                end
-            else
-                NetworkResurrectLocalPlayer(pos.x, pos.y, pos.z + 0.5, heading, true, false)
-            end
-
-            SetEntityInvincible(player, true)
-            SetEntityHealth(player, GetEntityMaxHealth(player))
-            if IsPedInAnyVehicle(player, false) then
-                loadAnimDict('veh@low@front_ps@idle_duck')
-                TaskPlayAnim(player, 'veh@low@front_ps@idle_duck', 'sit', 1.0, 1.0, -1, 1, 0, 0, 0, 0)
-            else
-                loadAnimDict(deadAnimDict)
-                TaskPlayAnim(player, deadAnimDict, deadAnim, 1.0, 1.0, -1, 1, 0, 0, 0, 0)
-            end
-            TriggerServerEvent('hospital:server:ambulanceAlert', Lang:t('info.civ_died'))
-        end
-    end
-end
-
-function DeathTimer()
-    hold = 5
-    while isDead do
-        Wait(1000)
-        deathTime = deathTime - 1
-        if deathTime <= 0 then
-            if IsControlPressed(0, 38) and hold <= 0 and not isInHospitalBed then
-                TriggerEvent('hospital:client:RespawnAtHospital')
-                hold = 5
-            end
-            if IsControlPressed(0, 38) then
-                if hold - 1 >= 0 then
-                    hold = hold - 1
-                else
-                    hold = 0
-                end
-            end
-            if IsControlReleased(0, 38) then
-                hold = 5
-            end
-        end
-    end
-end
-
-local function DrawTxt(x, y, width, height, scale, text, r, g, b, a, _)
-    if GetConvar('ascend_locale', 'en') == 'en' then
-        SetTextFont(4)
-    else
-        SetTextFont(1)
-    end
-    SetTextProportional(0)
-    SetTextScale(scale, scale)
-    SetTextColour(r, g, b, a)
-    SetTextDropShadow(0, 0, 0, 0, 255)
-    SetTextEdge(2, 0, 0, 0, 255)
-    SetTextDropShadow()
-    SetTextOutline()
-    BeginTextCommandDisplayText('STRING')
-    AddTextComponentSubstringPlayerName(text)
-    EndTextCommandDisplayText(x - width / 2, y - height / 2 + 0.005)
-end
-
--- Damage Handler
-
-AddEventHandler('gameEventTriggered', function(event, data)
-    if event == 'CEventNetworkEntityDamage' then
-        local victim, attacker, victimDied, weapon = data[1], data[2], data[4], data[7]
-        if not IsEntityAPed(victim) then return end
-        if victimDied and NetworkGetPlayerIndexFromPed(victim) == PlayerId() and IsEntityDead(PlayerPedId()) then
-            if not InLaststand then
-                TriggerMedalClip()
-                SetLaststand(true)
-            elseif InLaststand and not isDead then
-                SetLaststand(false)
-                local playerid = NetworkGetPlayerIndexFromPed(victim)
-                local playerName = GetPlayerName(playerid) .. ' ' .. '(' .. GetPlayerServerId(playerid) .. ')' or Lang:t('info.self_death')
-                local killerId = NetworkGetPlayerIndexFromPed(attacker)
-                local killerName = GetPlayerName(killerId) .. ' ' .. '(' .. GetPlayerServerId(killerId) .. ')' or Lang:t('info.self_death')
-                local weaponLabel = (Ascend.Shared.Weapons and Ascend.Shared.Weapons[weapon] and Ascend.Shared.Weapons[weapon].label) or 'Unknown'
-                local weaponName = (Ascend.Shared.Weapons and Ascend.Shared.Weapons[weapon] and Ascend.Shared.Weapons[weapon].name) or 'Unknown'
-                TriggerServerEvent('ascend-log:server:CreateLog', 'death', Lang:t('logs.death_log_title', { playername = playerName, playerid = GetPlayerServerId(playerid) }), 'red', Lang:t('logs.death_log_message', { killername = killerName, playername = playerName, weaponlabel = weaponLabel, weaponname = weaponName }))
-                deathTime = Config.DeathTime
-                OnDeath()
-                DeathTimer()
-            end
-        end
-    end
+    -- ox_inventory and zex_character listen to it.
+    TriggerEvent('zex:onDeath', { mode = 'location', key = RESPAWN_KEY, keyAfter = seconds, autoAfter = 0 })
+    TriggerMedalClip()
+    run()
 end)
 
--- Threads
+-- Up -----------------------------------------------------------------------------------------------
 
-emsNotified = false
+RegisterNetEvent('hospital:client:Revived', function()
+    local wasDown = down ~= nil
 
-CreateThread(function()
-    while true do
-        local sleep = 1000
-        if isDead or InLaststand then
-            sleep = 5
-            local ped = PlayerPedId()
-            if IsPauseMenuActive() then
-                SetFrontendActive(false)
-            end
-            DisableAllControlActions(0)
-            EnableControlAction(0, 1, true)
-            EnableControlAction(0, 2, true)
-            EnableControlAction(0, 245, true)
-            EnableControlAction(0, 38, true)
-            EnableControlAction(0, 0, true)
-            EnableControlAction(0, 322, true)
-            EnableControlAction(0, 288, true)
-            EnableControlAction(0, 213, true)
-            EnableControlAction(0, 249, true)
-            EnableControlAction(0, 46, true)
-            EnableControlAction(0, 47, true)
+    down = nil
+    Ems.isDown = false
+    show(nil)
+    Ems.Injuries.reset()
+    TriggerServerEvent('hud:server:RelieveStress', 100)
 
-            if isDead then
-                if not isInHospitalBed then
-                    if deathTime > 0 then
-                        DrawTxt(0.93, 1.44, 1.0, 1.0, 0.6, Lang:t('info.respawn_txt', { deathtime = math.ceil(deathTime) }), 255, 255, 255, 255)
-                    else
-                        DrawTxt(0.865, 1.44, 1.0, 1.0, 0.6, Lang:t('info.respawn_revive', { holdtime = hold, cost = Config.BillCost }), 255, 255, 255, 255)
-                    end
-                end
+    if not wasDown then return end
 
-                if IsPedInAnyVehicle(ped, false) then
-                    loadAnimDict('veh@low@front_ps@idle_duck')
-                    if not IsEntityPlayingAnim(ped, 'veh@low@front_ps@idle_duck', 'sit', 3) then
-                        TaskPlayAnim(ped, 'veh@low@front_ps@idle_duck', 'sit', 1.0, 1.0, -1, 1, 0, 0, 0, 0)
-                    end
-                else
-                    if isInHospitalBed then
-                        if not IsEntityPlayingAnim(ped, inBedDict, inBedAnim, 3) then
-                            loadAnimDict(inBedDict)
-                            TaskPlayAnim(ped, inBedDict, inBedAnim, 1.0, 1.0, -1, 1, 0, 0, 0, 0)
-                        end
-                    else
-                        if not IsEntityPlayingAnim(ped, deadAnimDict, deadAnim, 3) then
-                            loadAnimDict(deadAnimDict)
-                            TaskPlayAnim(ped, deadAnimDict, deadAnim, 1.0, 1.0, -1, 1, 0, 0, 0, 0)
-                        end
-                    end
-                end
+    local coords = GetEntityCoords(cache.ped)
+    TriggerEvent('zex:onRespawn', { x = coords.x, y = coords.y, z = coords.z, h = GetEntityHeading(cache.ped) })
+    Ems.notify(Lang:t('info.healthy'), 'success')
+end)
 
-                SetCurrentPedWeapon(ped, `WEAPON_UNARMED`, true)
-            elseif InLaststand then
-                sleep = 5
+---For the other resources: their server sends it to get this player up. ascend-base sees it and tells everybody.
+RegisterNetEvent('hospital:client:Revive', function()
+    local ped = PlayerPedId()
 
-                if LaststandTime > Config.MinimumRevive then
-                    DrawTxt(0.94, 1.44, 1.0, 1.0, 0.6, Lang:t('info.bleed_out', { time = math.ceil(LaststandTime) }), 255, 255, 255, 255)
-                else
-                    DrawTxt(0.845, 1.44, 1.0, 1.0, 0.6, Lang:t('info.bleed_out_help', { time = math.ceil(LaststandTime) }), 255, 255, 255, 255)
-                    if not emsNotified then
-                        DrawTxt(0.91, 1.40, 1.0, 1.0, 0.6, Lang:t('info.request_help'), 255, 255, 255, 255)
-                    else
-                        DrawTxt(0.90, 1.40, 1.0, 1.0, 0.6, Lang:t('info.help_requested'), 255, 255, 255, 255)
-                    end
-
-                    if IsControlJustPressed(0, 47) and not emsNotified then
-                        TriggerServerEvent('hospital:server:ambulanceAlert', Lang:t('info.civ_down'))
-                        emsNotified = true
-                    end
-                end
-
-                if not isEscorted then
-                    if IsPedInAnyVehicle(ped, false) then
-                        loadAnimDict('veh@low@front_ps@idle_duck')
-                        if not IsEntityPlayingAnim(ped, 'veh@low@front_ps@idle_duck', 'sit', 3) then
-                            TaskPlayAnim(ped, 'veh@low@front_ps@idle_duck', 'sit', 1.0, 1.0, -1, 1, 0, 0, 0, 0)
-                        end
-                    else
-                        loadAnimDict(lastStandDict)
-                        if not IsEntityPlayingAnim(ped, lastStandDict, lastStandAnim, 3) then
-                            TaskPlayAnim(ped, lastStandDict, lastStandAnim, 1.0, 1.0, -1, 1, 0, 0, 0, 0)
-                        end
-                    end
-                else
-                    if IsPedInAnyVehicle(ped, false) then
-                        loadAnimDict('veh@low@front_ps@idle_duck')
-                        if IsEntityPlayingAnim(ped, 'veh@low@front_ps@idle_duck', 'sit', 3) then
-                            StopAnimTask(ped, 'veh@low@front_ps@idle_duck', 'sit', 3)
-                        end
-                    else
-                        loadAnimDict(lastStandDict)
-                        if IsEntityPlayingAnim(ped, lastStandDict, lastStandAnim, 3) then
-                            StopAnimTask(ped, lastStandDict, lastStandAnim, 3)
-                        end
-                    end
-                end
-            end
-        end
-        Wait(sleep)
+    if IsEntityDead(ped) then
+        local coords = GetEntityCoords(ped)
+        NetworkResurrectLocalPlayer(coords.x, coords.y, coords.z, GetEntityHeading(ped), true, false)
+        return
     end
+
+    Ems.Injuries.reset()
+    Ems.Injuries.addHealth(100)
 end)
